@@ -54,6 +54,7 @@ Create a private `backend/.env` and set the required variables below. Keep datab
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access-token lifetime; optional |
 | `GEMINI_API_KEY` | Gemini API credential |
 | `GEMINI_MODEL` | Gemini model override; optional |
+| `CORS_ALLOWED_ORIGINS` | JSON array of exact frontend origins; optional for local development |
 
 Run migrations from `backend/`. Back up an existing database before migrating it. The migration for profile photos adds a separate table and requires no backfill.
 
@@ -82,6 +83,51 @@ To create a production build:
 ```powershell
 npm run build
 ```
+
+## Production hosting
+
+Use separate LeafLens projects and services on Railway and Vercel. Provision a fresh Railway MySQL database in the same environment as the LeafLens API. Keep the database on Railway's private network with a persistent volume. Leave the public TCP proxy disabled and keep local database dumps and records out of production.
+
+### Railway backend
+
+Use the LeafLens GitHub repository with root directory `/backend` and the Railpack builder. Set `RAILPACK_PYTHON_VERSION` to `3.14`. Configure this start command and set the health check path to `/health/database`. Railway supplies `PORT`.
+
+```sh
+python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
+```
+
+Configure these service variables. The references assume the database service is named `MySQL`.
+
+| Variable | Production value |
+| --- | --- |
+| `DATABASE_HOST` | `${{MySQL.MYSQLHOST}}` |
+| `DATABASE_PORT` | `${{MySQL.MYSQLPORT}}` |
+| `DATABASE_USER` | `${{MySQL.MYSQLUSER}}` |
+| `DATABASE_PASSWORD` | `${{MySQL.MYSQLPASSWORD}}` |
+| `DATABASE_NAME` | `${{MySQL.MYSQLDATABASE}}` |
+| `JWT_SECRET_KEY` | A production signing secret, kept stable across deployments |
+| `GEMINI_API_KEY` | The server-side Gemini key for LeafLens |
+| `CORS_ALLOWED_ORIGINS` | JSON array of approved frontend origins, for example `["https://example-leaflens.vercel.app"]` |
+| `GEMINI_MODEL` | Optional model override. Use only an approved model. |
+| `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES` | Optional. Omit to use the application defaults. |
+
+Use the exact Vercel production origin, including its scheme and without a path, trailing slash, or wildcard. The production list replaces the defaults. When the variable is unset, the API allows `http://localhost:5173` and `http://127.0.0.1:5173` for local development.
+
+After confirming the connection points to the fresh LeafLens production database, configure the approved Railway pre-deploy command:
+
+```sh
+python -m alembic upgrade head && python -m alembic check
+```
+
+Confirm the database reaches revision `b45df1ac902e` and that the API root and database health endpoint both return HTTP 200 over HTTPS. The health endpoint checks connectivity and Alembic checks schema consistency.
+
+### Vercel frontend
+
+Import the LeafLens repository with root directory `frontend`, framework preset **Vite**, and Node.js **24.x**. Set the install command to `npm ci`, the build command to `npm run build`, and the output directory to `dist`. The SPA rewrite in `frontend/vercel.json` supports direct links and refreshes on client routes.
+
+Set `VITE_API_BASE_URL` in the Vercel Production environment to the Railway API's public HTTPS origin. Vite includes this value in the browser build, so rebuild after changing it. Keep the database credentials, JWT signing secret, and Gemini key on Railway.
+
+Before launch, use disposable test accounts to check direct links, registration, sign-in, sign-out, plant and photo management, and analysis history. Verify that an unauthenticated request and a request from another account cannot access a plant's private data. Run a live Gemini smoke test only after the model and test are approved.
 
 ## AI assessment limitations
 
